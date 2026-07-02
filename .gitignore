@@ -13,5 +13,4 @@ wheels/
 .env
 
 # Test artifacts
-test/*.pdf
-test/*.xlsx
+test/
