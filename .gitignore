@@ -17,3 +17,6 @@ test/
 
 # output
 output/
+
+# Project config (local per-developer)
+AGENTS.md
