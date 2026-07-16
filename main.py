@@ -41,13 +41,22 @@ class TokenPool:
         return self.acquire()
 
 
+USER_CONFIG_DIR = Path.home() / ".config" / "pdf-to-excel"
+USER_CONFIG_PATH = USER_CONFIG_DIR / "config.json"
+
+
 def load_config(path: str | None) -> dict:
     if path:
         with open(path) as f:
             return json.load(f)
+    # Project-local config.json (add to .gitignore!)
     cfg = Path("config.json")
     if cfg.exists():
         return json.loads(cfg.read_text())
+    # User-level config (~/.config/pdf-to-excel/config.json)
+    if USER_CONFIG_PATH.exists():
+        return json.loads(USER_CONFIG_PATH.read_text())
+    # Environment variables (fallback)
     raw = os.environ.get("MINERU_TOKENS") or os.environ.get("MINERU_TOKEN", "")
     tokens = [t.strip() for t in raw.replace(",", "\n").split("\n") if t.strip()]
     return {"tokens": tokens, "delay": 1.0}
@@ -56,7 +65,10 @@ def load_config(path: str | None) -> dict:
 def build_token_pool(config: dict) -> TokenPool:
     tokens = config.get("tokens", [])
     if not tokens:
-        print("Error: No tokens configured. Set MINERU_TOKENS or create config.json", file=sys.stderr)
+        print(f"Error: No tokens configured.", file=sys.stderr)
+        print(f"  Run:  pdf-to-excel --set-token YOUR_TOKEN", file=sys.stderr)
+        print(f"  Or:   set MINERU_TOKEN env var", file=sys.stderr)
+        print(f"  Or:   create ~/.config/pdf-to-excel/config.json", file=sys.stderr)
         sys.exit(1)
     return TokenPool(tokens=tokens, delay=config.get("delay", 1.0))
 
@@ -113,17 +125,56 @@ def collect_inputs(args: list[str]) -> list[str]:
 
 def main():
     parser = argparse.ArgumentParser(description="Extract tables from PDF via MinerU OCR")
-    parser.add_argument("input", nargs="+", help="PDF file(s), glob pattern, or directory")
+    parser.add_argument("input", nargs="*", help="PDF file(s), glob pattern, or directory")
     parser.add_argument("-o", "--output", help="Output path (single PDF: xlsx path; batch: output directory)")
     parser.add_argument("--config", help="Path to config JSON file")
     parser.add_argument("--no-ocr", action="store_true", help="Disable OCR")
     parser.add_argument("--pages", help="Page range, e.g. '1-5,10'")
-    parser.add_argument("--delay", type=float, help="Seconds between requests per token (default: 1.0)")
+    parser.add_argument(
+        "--delay", type=float,
+        help="Seconds between requests per token (default: 1.0)",
+    )
+    parser.add_argument(
+        "-t", "--token", action="append", dest="cli_tokens",
+        help="MinerU API token (repeatable, overrides all config sources)",
+    )
+    parser.add_argument(
+        "--set-token", action="append", dest="set_tokens",
+        help="保存 token 到用户配置 (~/.config/pdf-to-excel/config.json)，"
+             "可重复使用以添加多个 token",
+    )
+    parser.add_argument(
+        "--set-delay", type=float, dest="set_delay",
+        help="设置请求间隔秒数（配合 --set-token 使用）",
+    )
     args = parser.parse_args()
 
-    config = load_config(args.config)
-    if args.delay is not None:
-        config["delay"] = args.delay
+    # --set-token 模式：保存/追加 token 到用户配置后退出
+    if args.set_tokens:
+        USER_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        cfg = {"tokens": [], "delay": 1.0}
+        if USER_CONFIG_PATH.exists():
+            cfg = json.loads(USER_CONFIG_PATH.read_text())
+        # 去重追加新 token
+        existing = set(cfg["tokens"])
+        for t in args.set_tokens:
+            if t not in existing:
+                cfg["tokens"].append(t)
+                existing.add(t)
+        if args.set_delay is not None:
+            cfg["delay"] = args.set_delay
+        USER_CONFIG_PATH.write_text(json.dumps(cfg, indent=4, ensure_ascii=False))
+        print(f"已保存到 {USER_CONFIG_PATH}")
+        print(f"  tokens: {cfg['tokens']}")
+        print(f"  delay:  {cfg['delay']}")
+        return
+
+    if args.cli_tokens:
+        config = {"tokens": args.cli_tokens, "delay": args.delay or 1.0}
+    else:
+        config = load_config(args.config)
+        if args.delay is not None:
+            config["delay"] = args.delay
 
     pool = build_token_pool(config)
     inputs = collect_inputs(args.input)

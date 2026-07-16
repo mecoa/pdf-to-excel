@@ -20,3 +20,6 @@ output/
 
 # Project config (local per-developer)
 AGENTS.md
+
+# Local token config (DON'T commit — contains secrets)
+config.json
